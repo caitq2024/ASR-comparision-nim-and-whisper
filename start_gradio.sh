@@ -10,6 +10,5 @@ echo ""
 echo "Press Ctrl+C to stop the server"
 echo ""
 
-# Change to script directory
 cd "$(dirname "$0")"
 python3 asr_comparison_gradio.py

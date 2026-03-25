@@ -1,198 +1,159 @@
 # ASR Model Comparison Tool
 
-Web interface to compare **Whisper Large-v3** and **NVIDIA Parakeet TDT-0.6B-v3** ASR models.
+A web interface to compare **Whisper Large-v3** (1.5B) and **NVIDIA Parakeet TDT-0.6B-v3** (0.6B) ASR models side-by-side.
+
+Parakeet is part of NVIDIA's NIM series — a smaller, faster ASR model that supports 25 languages (English and major European languages; Chinese not included). It also integrates SortFormer for ASR + speaker diarization without needing a separate pyannote pipeline.
 
 ## Prerequisites
 
-### 1. Hardware
-- NVIDIA GPU with CUDA support
-- At least 8GB GPU memory
+### Hardware
+- NVIDIA GPU with CUDA support (A10G / T4 / L4 / L40S or above)
+- At least 8 GB GPU memory (16 GB+ recommended for running both models simultaneously)
 
-### 2. Software
-- Python 3.8+
-- Docker with NVIDIA Container Toolkit
+### Recommended EC2 Instance
+- **Instance type:** `g6e.2xlarge` (1x L40S 48GB, 8 vCPU, 32 GB RAM)
+- **AMI:** Deep Learning OSS Nvidia Driver AMI GPU PyTorch 2.8 (Amazon Linux 2023)
+  - us-west-2: `ami-0e845da4903c28375`
+- **Root volume:** 200 GB gp3 (Docker image ~15 GB + model ~2.4 GB)
+- Alternatives: `g5.xlarge` (A10G 24GB), `g4dn.xlarge` (T4 16GB — slower but cheaper)
+
+### Software
+- Python 3.9+ (pre-installed on the recommended AMI)
+- Docker with [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) (pre-installed on the recommended AMI)
 - CUDA 11.8 or later
 
-### 3. Docker Image
-Pull the required NeMo Docker image:
+## Quick Start
+
 ```bash
-docker pull nvcr.io/nvidia/nemo:24.07
-```
+# 1. Clone this repo
+git clone <repo-url>
+cd ASR-comparision-nim-and-whisper
 
-### 4. Parakeet Model Files
-Download Parakeet TDT-0.6B-v3 model files and place them in the working directory:
-```
-parakeet-tdt-0.6b-v3/
-├── models--nvidia--parakeet-tdt-0.6b-v3/
-│   └── snapshots/
-│       └── be0d803fd1970eca8627f5467c208118f0f6c171/
-│           └── parakeet-tdt-0.6b-v3.nemo
-```
-
-**Note**: The Parakeet model path is hardcoded in `asr_comparison_gradio.py` line 247 and 360. Update if your model location is different.
-
-## Installation
-
-1. Install Python dependencies:
-```bash
+# 2. Install Python dependencies (host side)
 pip install -r requirements.txt
-```
 
-2. Verify GPU is available:
-```bash
-nvidia-smi
-```
+# 3. Pull the NeMo Docker image (~15 GB, one-time)
+docker pull nvcr.io/nvidia/nemo:24.07
 
-3. Verify Docker can access GPU:
-```bash
-docker run --rm --gpus all nvcr.io/nvidia/nemo:24.07 nvidia-smi
-```
+# 4. Download the Parakeet model (~600 MB)
+pip install huggingface-hub
+huggingface-cli download nvidia/parakeet-tdt-0.6b-v3 \
+    --local-dir ./parakeet-tdt-0.6b-v3 \
+    --token YOUR_HF_TOKEN
 
-## Usage
+# 5. Run pre-flight check
+python3 test_setup.py
 
-### Start the Application
-```bash
+# 6. Start the application
 chmod +x start_gradio.sh
 ./start_gradio.sh
 ```
 
-### What Happens on Startup
+> **Note:** Replace `YOUR_HF_TOKEN` with your own [Hugging Face access token](https://huggingface.co/settings/tokens). The Parakeet model requires authentication.
+
+## What Happens on Startup
+
 ```
 🚀 Starting ASR Comparison Tool...
-📥 Loading Whisper Large-v3 model... (first time: downloads ~3GB, takes 1-2 min)
-✅ Whisper loaded
+📥 Loading Whisper Large-v3 model... (first run downloads ~3 GB)
+✅ Whisper loaded in 2.2s on cuda
 🐳 Starting Parakeet Docker container...
-✅ Container started
+⏳ Waiting for Parakeet service to load model...
+✅ Parakeet service ready! Model loaded in 19.5s
 ✅ Ready! Starting Gradio interface...
-Running on local URL:  http://0.0.0.0:7860
+Running on local URL: http://0.0.0.0:7860
 ```
 
-### Access the Interface
-- **Local**: http://localhost:7860
-- **Remote**: http://YOUR_SERVER_IP:7860
-- **Public link**: Gradio will generate a public URL (shown in startup logs)
+## Access the Interface
+
+- **Local:** http://localhost:7860
+- **Remote:** http://YOUR_SERVER_IP:7860
+- **Public link:** Gradio generates a temporary public URL (shown in startup logs)
 
 ### Using the Interface
 1. Upload a WAV audio file
-2. Click "🚀 Run Comparison"
-3. Wait for results (displayed in real-time as each model completes)
+2. Click **🚀 Run Comparison**
+3. Results appear in real-time as each model finishes
 
-### Performance Expectations
-- **Whisper**: ~21s for 247s audio
-- **Parakeet**:
-  - First run: ~26s (loads model)
-  - Subsequent runs: ~7s (model cached in container)
+## Performance Expectations
 
-## Configuration
+| Model | Inference Time (247s audio) | Speed | Parameters |
+|-------|---------------------------|-------|------------|
+| Whisper Large-v3 | ~10-21s | 12-24x realtime | 1.5B |
+| Parakeet TDT-0.6B-v3 | ~7-8s (cached) | 30-35x realtime | 0.6B |
 
-### Working Directory
-Default: `/home/ec2-user/efs/whisper/nim`
-
-To change, edit line 24 in `asr_comparison_gradio.py`:
-```python
-WORK_DIR = Path("/your/custom/path")
-```
-
-### Server Port
-Default: 7860
-
-To change, edit line 718 in `asr_comparison_gradio.py`:
-```python
-server_port=YOUR_PORT
-```
-
-### Server Access
-Default: Accessible from all IPs (0.0.0.0)
-
-To restrict, edit line 717:
-```python
-server_name="127.0.0.1"  # localhost only
-```
-
-## Stopping the Application
-
-Press `Ctrl+C` in the terminal. The application will automatically:
-- Stop the Gradio server
-- Clean up the Parakeet Docker container
-
-## Troubleshooting
-
-### Port Already in Use
-```bash
-# Kill existing processes
-pkill -9 -f asr_comparison_gradio
-
-# Check port is free
-netstat -tuln | grep 7860
-```
-
-### Docker Container Issues
-```bash
-# Remove old containers
-docker rm -f parakeet_asr_server
-
-# Verify Docker is running
-docker ps
-```
-
-### GPU Out of Memory
-- Reduce audio file length
-- Close other GPU applications
-- Use a GPU with more memory
-
-### Model Download Issues (Whisper)
-Whisper Large-v3 is downloaded automatically on first run from Hugging Face. If download fails:
-- Check internet connection
-- Check available disk space (~3GB needed)
-- Manually download from: https://huggingface.co/Systran/faster-whisper-large-v3
-
-### Parakeet Model Not Found
-Ensure the model path in lines 247 and 360 matches your actual model location:
-```python
-NEMO_MODEL = "/workspace/parakeet-tdt-0.6b-v3/models--nvidia--parakeet-tdt-0.6b-v3/snapshots/.../parakeet-tdt-0.6b-v3.nemo"
-```
+> First Parakeet run may take ~26s due to model loading; subsequent runs use the cached model.
 
 ## File Structure
 
 ```
-asr_comparison_app/
-├── asr_comparison_gradio.py    # Main application
-├── start_gradio.sh             # Startup script
-├── requirements.txt            # Python dependencies
-└── README.md                   # This file
+├── asr_comparison_gradio.py   # Main Gradio application
+├── parakeet_server.py         # Parakeet Flask service (runs inside Docker)
+├── start_gradio.sh            # Startup script
+├── requirements.txt           # Python dependencies (host side)
+├── test_setup.py              # Pre-flight checker
+├── README.md                  # This file
+└── parakeet-tdt-0.6b-v3/     # Model directory (you download this)
 ```
+
+## Configuration
+
+### Server Port
+Default port is 7860. To change, edit the `server_port` value near the bottom of `asr_comparison_gradio.py`.
+
+### Restricting Access
+By default the server binds to `0.0.0.0` (all interfaces). To restrict to localhost only, change `server_name` to `"127.0.0.1"` in `asr_comparison_gradio.py`.
+
+## Stopping the Application
+
+Press `Ctrl+C`. The app will automatically clean up the Parakeet Docker container.
+
+## Troubleshooting
+
+### Port already in use
+```bash
+pkill -9 -f asr_comparison_gradio
+netstat -tuln | grep 7860
+```
+
+### Docker container issues
+```bash
+docker rm -f parakeet_asr_server
+docker ps
+```
+
+### GPU out of memory
+- Close other GPU applications
+- Use a GPU with more memory
+
+### Whisper model download fails
+- Check internet connectivity and disk space (~3 GB needed)
+- Manual download: https://huggingface.co/Systran/faster-whisper-large-v3
+
+### Parakeet model not found
+The server auto-discovers any `.nemo` file under `parakeet-tdt-0.6b-v3/`. Make sure the model directory is in the same folder as `asr_comparison_gradio.py`.
 
 ## Technical Details
 
 ### Whisper
-- **Model**: Whisper Large-v3 (1.5B parameters)
-- **Framework**: faster-whisper (CTranslate2 backend)
-- **Loading**: Pre-loaded at startup
-- **Memory**: ~3-6GB GPU
+- **Model:** Whisper Large-v3 (1.5B parameters)
+- **Framework:** faster-whisper (CTranslate2 backend)
+- **Languages:** 99 languages including Chinese
 
 ### Parakeet
-- **Model**: Parakeet TDT-0.6B-v3 (600M parameters)
-- **Framework**: NVIDIA NeMo
-- **Execution**: Docker container (nvcr.io/nvidia/nemo:24.07)
-- **Optimization**: Persistent container, model cached after first run
-- **Memory**: ~3-4GB GPU
+- **Model:** Parakeet TDT-0.6B-v3 (0.6B parameters)
+- **Framework:** NVIDIA NeMo
+- **Languages:** 25 languages (English + European; no Chinese)
+- **Execution:** Persistent Docker container with Flask HTTP service
 
 ### Features
-- Real-time result display
-- Parallel model execution
+- Real-time result display (results appear as each model finishes)
 - GPU memory monitoring
 - Automatic stereo-to-mono conversion
 - Pure inference time measurement (excludes model loading)
 
 ## License
 
-Please refer to the respective model licenses:
-- Whisper: MIT License
-- Parakeet: NVIDIA License
-
-## Support
-
-For issues or questions, please check:
-- Docker logs: `docker logs parakeet_asr_server`
-- GPU status: `nvidia-smi`
-- Process status: `ps aux | grep gradio`
+Refer to the respective model licenses:
+- [Whisper](https://github.com/openai/whisper) — MIT License
+- [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) — NVIDIA License

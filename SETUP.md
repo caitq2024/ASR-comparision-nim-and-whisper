@@ -1,120 +1,95 @@
 # Setup Instructions
 
-## Quick Start
+## 1. Download the Parakeet Model
 
-### 1. Required Directory Structure
-
-Place the Parakeet model files in the same directory as this application:
-
-```
-asr_comparison_app/
-├── asr_comparison_gradio.py
-├── start_gradio.sh
-├── requirements.txt
-├── README.md
-├── SETUP.md (this file)
-└── parakeet-tdt-0.6b-v3/              ← You need to add this
-    └── models--nvidia--parakeet-tdt-0.6b-v3/
-        └── snapshots/
-            └── be0d803fd1970eca8627f5467c208118f0f6c171/
-                └── parakeet-tdt-0.6b-v3.nemo
-```
-
-### 2. Download Parakeet Model
+You need a [Hugging Face account](https://huggingface.co/) and an [access token](https://huggingface.co/settings/tokens).
 
 ```bash
-# Install huggingface-cli if not already installed
 pip install huggingface-hub
 
-# Download the model (requires authentication)
 huggingface-cli download nvidia/parakeet-tdt-0.6b-v3 \
     --local-dir ./parakeet-tdt-0.6b-v3 \
-    --local-dir-use-symlinks False
+    --token YOUR_HF_TOKEN
 ```
 
-### 3. Verify Model Path
+> **⚠️ Replace `YOUR_HF_TOKEN` with your own token.** Do not share tokens.
 
-After downloading, verify the model file exists:
+After downloading, verify:
 
 ```bash
-ls -lh parakeet-tdt-0.6b-v3/models--nvidia--parakeet-tdt-0.6b-v3/snapshots/*/parakeet-tdt-0.6b-v3.nemo
+find parakeet-tdt-0.6b-v3 -name "*.nemo"
+# Should show: .../parakeet-tdt-0.6b-v3.nemo (~600 MB)
 ```
 
-You should see the `.nemo` file (~600MB).
-
-### 4. Install Python Dependencies
+## 2. Install Python Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 5. Pull Docker Image
+## 3. Pull Docker Image
 
 ```bash
 docker pull nvcr.io/nvidia/nemo:24.07
 ```
 
-### 6. Run the Application
+This image is ~15 GB. Only needed once.
+
+## 4. Verify Docker GPU Access
+
+```bash
+docker run --rm --gpus all nvcr.io/nvidia/nemo:24.07 nvidia-smi
+```
+
+You should see your GPU info.
+
+## 5. Run Pre-flight Check
+
+```bash
+python3 test_setup.py
+```
+
+This checks Python packages, GPU, Docker, and model files.
+
+## 6. Start the Application
 
 ```bash
 chmod +x start_gradio.sh
 ./start_gradio.sh
 ```
 
-## Alternative: Using Existing Model Location
+## Directory Structure After Setup
 
-If you already have the Parakeet model downloaded elsewhere, you have two options:
+```
+ASR-comparision-nim-and-whisper/
+├── asr_comparison_gradio.py
+├── parakeet_server.py
+├── start_gradio.sh
+├── requirements.txt
+├── test_setup.py
+├── README.md
+├── SETUP.md
+└── parakeet-tdt-0.6b-v3/              ← Downloaded model
+    └── models--nvidia--parakeet-tdt-0.6b-v3/
+        └── snapshots/
+            └── <hash>/
+                └── parakeet-tdt-0.6b-v3.nemo
+```
 
-### Option 1: Create a Symlink
+## Alternative: Symlink Existing Model
+
+If you already have the model elsewhere:
+
 ```bash
 ln -s /path/to/your/parakeet-tdt-0.6b-v3 ./parakeet-tdt-0.6b-v3
 ```
 
-### Option 2: Modify the Code
-Edit `asr_comparison_gradio.py` and update the model path on line 28:
-
-```python
-WORK_DIR = Path("/your/custom/path/with/parakeet/model")
-```
-
-## Verification
-
-After setup, your directory should look like:
-
-```bash
-$ ls -la
-total XX
-drwxr-xr-x  asr_comparison_gradio.py
-drwxr-xr-x  start_gradio.sh
--rw-r--r--  requirements.txt
--rw-r--r--  README.md
--rw-r--r--  SETUP.md
-drwxr-xr-x  parakeet-tdt-0.6b-v3/    ← Model directory
-```
-
 ## Troubleshooting
 
-### Model Not Found Error
+### `huggingface-cli` authentication error
+- Make sure your token has read access
+- Try: `huggingface-cli login` then re-run the download
 
-If you see an error like:
-```
-FileNotFoundError: [Errno 2] No such file or directory: '/workspace/parakeet-tdt-0.6b-v3/...'
-```
-
-This means the model file is not in the expected location. Check:
-1. The `parakeet-tdt-0.6b-v3` directory exists in the application folder
-2. The model file path matches the structure shown above
-3. The Docker volume mount is working (`-v` flag in Docker command)
-
-### Docker Volume Mount
-
-The application mounts the working directory as `/workspace` inside the Docker container:
-```python
-"-v", f"{WORK_DIR}:/workspace"
-```
-
-So `parakeet-tdt-0.6b-v3/` on your host becomes `/workspace/parakeet-tdt-0.6b-v3/` inside the container.
-
-## Next Steps
-
-Once setup is complete, refer to [README.md](README.md) for usage instructions.
+### Docker GPU not working
+- Install [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+- Verify: `nvidia-container-cli info`

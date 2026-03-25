@@ -23,14 +23,12 @@ import torch
 import pynvml
 
 # Configuration
-# Use script directory as working directory, or set custom path
-WORK_DIR = Path(__file__).parent.resolve()  # Current script directory
-# WORK_DIR = Path("/your/custom/path")  # Uncomment to use custom path
+WORK_DIR = Path(__file__).parent.resolve()
 
 # Global models (loaded on startup)
 WHISPER_MODEL = None
 WHISPER_LOAD_TIME = 0
-WHISPER_BASE_MEMORY = 0  # Whisper模型占用的基准显存
+WHISPER_BASE_MEMORY = 0
 
 # Parakeet Docker container
 PARAKEET_CONTAINER_NAME = "parakeet_asr_server"
@@ -39,9 +37,11 @@ PARAKEET_CONTAINER_NAME = "parakeet_asr_server"
 pynvml.nvmlInit()
 GPU_HANDLE = pynvml.nvmlDeviceGetHandleByIndex(0)
 
-print("="*80)
+print("=" * 80)
 print("🚀 Starting ASR Comparison Tool...")
-print("="*80)
+print(f"📁 Working directory: {WORK_DIR}")
+print("=" * 80)
+
 
 def get_gpu_memory():
     """Get GPU memory usage in GB"""
@@ -50,10 +50,11 @@ def get_gpu_memory():
         return {
             'total': info.total / 1024**3,
             'used': info.used / 1024**3,
-            'free': info.free / 1024**3
+            'free': info.free / 1024**3,
         }
-    except:
+    except Exception:
         return {'total': 0, 'used': 0, 'free': 0}
+
 
 def get_audio_duration(audio_path):
     """Get audio file duration in seconds"""
@@ -61,6 +62,7 @@ def get_audio_duration(audio_path):
         frames = wav.getnframes()
         rate = wav.getframerate()
         return frames / float(rate)
+
 
 def convert_to_mono(audio_path):
     """Convert audio to mono if it's stereo"""
@@ -75,18 +77,17 @@ def convert_to_mono(audio_path):
     else:
         return audio_path, False
 
+
 def start_parakeet_container():
     """Start persistent Parakeet Docker container with model service"""
     print("\n🐳 Starting Parakeet Docker container with model service...")
 
     try:
-        # Check if container already exists
+        # Remove old container if exists
         check_cmd = ["docker", "ps", "-a", "-q", "-f", f"name={PARAKEET_CONTAINER_NAME}"]
         result = subprocess.run(check_cmd, capture_output=True, text=True)
-
         if result.stdout.strip():
-            # Container exists, remove it first
-            print(f"🗑️  Removing old container...")
+            print("🗑️  Removing old container...")
             subprocess.run(["docker", "rm", "-f", PARAKEET_CONTAINER_NAME], capture_output=True)
 
         # Start container with Flask server
@@ -94,31 +95,39 @@ def start_parakeet_container():
             "docker", "run", "-d",
             "--name", PARAKEET_CONTAINER_NAME,
             "--gpus", "all",
-            "-p", "5000:5000",  # 暴露 Flask 端口
+            "-p", "5000:5000",
             "-v", f"{WORK_DIR}:/workspace",
             "nvcr.io/nvidia/nemo:24.07",
-            "bash", "-c", "pip install flask && python3 /workspace/parakeet_server.py"
+            "bash", "-c", "pip install flask && python3 /workspace/parakeet_server.py",
         ]
 
         result = subprocess.run(start_cmd, capture_output=True, text=True, timeout=30)
 
         if result.returncode == 0:
             print(f"✅ Container started: {PARAKEET_CONTAINER_NAME}")
-            print(f"⏳ Waiting for Parakeet service to load model (this takes ~19s)...")
+            print("⏳ Waiting for Parakeet service to load model...")
 
-            # Wait for service to be ready (model loading takes ~19s)
-            import requests
-            for i in range(60):  # Try for 60 seconds
+            for i in range(90):  # Wait up to 90s for model loading
                 try:
                     time.sleep(1)
                     resp = requests.get("http://localhost:5000/health", timeout=2)
                     if resp.status_code == 200 and resp.json().get("model_loaded"):
-                        print(f"✅ Parakeet service ready! Model loaded in {resp.json().get('model_load_time', 0):.2f}s")
+                        load_time = resp.json().get('model_load_time', 0)
+                        print(f"✅ Parakeet service ready! Model loaded in {load_time:.2f}s")
                         return True
-                except:
+                except Exception:
                     continue
 
-            print(f"⚠️  Service didn't respond after 60s, but container is running")
+            print("⚠️  Service didn't respond after 90s, but container is running")
+            # Show container logs for debugging
+            logs = subprocess.run(
+                ["docker", "logs", "--tail", "20", PARAKEET_CONTAINER_NAME],
+                capture_output=True, text=True,
+            )
+            if logs.stdout:
+                print(f"Container logs:\n{logs.stdout}")
+            if logs.stderr:
+                print(f"Container stderr:\n{logs.stderr}")
             return True
         else:
             print(f"❌ Failed to start container: {result.stderr}")
@@ -128,24 +137,25 @@ def start_parakeet_container():
         print(f"❌ Error starting container: {e}")
         return False
 
+
 def stop_parakeet_container():
     """Stop and remove Parakeet Docker container"""
     try:
-        subprocess.run(["docker", "rm", "-f", PARAKEET_CONTAINER_NAME],
-                      capture_output=True, timeout=10)
+        subprocess.run(
+            ["docker", "rm", "-f", PARAKEET_CONTAINER_NAME],
+            capture_output=True, timeout=10,
+        )
         print(f"🗑️  Cleaned up container: {PARAKEET_CONTAINER_NAME}")
-    except:
+    except Exception:
         pass
+
 
 def load_whisper_model():
     """Load Whisper model at startup"""
     global WHISPER_MODEL, WHISPER_LOAD_TIME, WHISPER_BASE_MEMORY
 
     print("\n📥 Loading Whisper Large-v3 model...")
-
-    # Record GPU memory before loading
     gpu_before = get_gpu_memory()
-
     load_start = time.time()
 
     try:
@@ -156,11 +166,10 @@ def load_whisper_model():
         WHISPER_MODEL = WhisperModel(
             "large-v3",
             device=device,
-            compute_type=compute_type
+            compute_type=compute_type,
         )
         WHISPER_LOAD_TIME = time.time() - load_start
 
-        # Record GPU memory after loading
         gpu_after = get_gpu_memory()
         WHISPER_BASE_MEMORY = gpu_after['used'] - gpu_before['used']
 
@@ -171,23 +180,20 @@ def load_whisper_model():
         print(f"❌ Failed to load Whisper: {e}")
         return False
 
+
 def test_whisper_inference_only(audio_path, result_dict, index):
     """Test Whisper inference (model already loaded)"""
     try:
         audio_duration = get_audio_duration(audio_path)
-
-        # Get GPU memory before inference
         gpu_mem_before = get_gpu_memory()
 
-        # Pure inference time (no loading)
         transcribe_start = time.time()
         segments, info = WHISPER_MODEL.transcribe(
             audio_path,
             beam_size=5,
-            vad_filter=True
+            vad_filter=True,
         )
 
-        # Collect segments
         all_text = []
         for segment in segments:
             all_text.append(segment.text)
@@ -195,14 +201,10 @@ def test_whisper_inference_only(audio_path, result_dict, index):
         full_text = " ".join(all_text)
         transcribe_time = time.time() - transcribe_start
 
-        # Get GPU memory after inference
         gpu_mem_after = get_gpu_memory()
-
-        # Calculate memory usage
         inference_memory = gpu_mem_after['used'] - gpu_mem_before['used']
         total_memory_used = WHISPER_BASE_MEMORY + max(0, inference_memory)
 
-        # Calculate metrics
         rtf = transcribe_time / audio_duration
         speed = audio_duration / transcribe_time
 
@@ -219,11 +221,11 @@ def test_whisper_inference_only(audio_path, result_dict, index):
             "transcription": full_text,
             "language": info.language,
             "language_probability": info.language_probability,
-            "gpu_memory_model": WHISPER_BASE_MEMORY,  # 模型本身占用
-            "gpu_memory_inference": max(0, inference_memory),  # 推理额外占用
-            "gpu_memory_allocated": total_memory_used,  # 总占用
+            "gpu_memory_model": WHISPER_BASE_MEMORY,
+            "gpu_memory_inference": max(0, inference_memory),
+            "gpu_memory_allocated": total_memory_used,
             "gpu_memory_peak": total_memory_used,
-            "gpu_memory_reserved": gpu_mem_after['total']
+            "gpu_memory_reserved": gpu_mem_after['total'],
         }
 
     except Exception as e:
@@ -232,8 +234,9 @@ def test_whisper_inference_only(audio_path, result_dict, index):
             "success": False,
             "error": str(e),
             "traceback": traceback.format_exc(),
-            "model": "Whisper Large-v3"
+            "model": "Whisper Large-v3",
         }
+
 
 def test_parakeet_inference_only(audio_path, result_dict, index):
     """Test Parakeet inference via HTTP service (model pre-loaded in memory)"""
@@ -241,38 +244,34 @@ def test_parakeet_inference_only(audio_path, result_dict, index):
         # Convert to mono if needed
         mono_path, was_converted = convert_to_mono(audio_path)
 
-        # Copy to work directory
+        # Copy to work directory so Docker container can see it
         temp_audio_name = f"temp_upload_{uuid.uuid4().hex[:8]}.wav"
         temp_audio_path = WORK_DIR / temp_audio_name
         shutil.copy(mono_path, temp_audio_path)
 
-        # Clean up temporary mono file
         if was_converted and mono_path != audio_path:
             try:
                 os.unlink(mono_path)
-            except:
+            except Exception:
                 pass
 
         try:
-            # Call HTTP service (model already loaded in memory!)
             resp = requests.post(
                 "http://localhost:5000/transcribe",
                 json={"audio_path": f"/workspace/{temp_audio_name}"},
-                timeout=300
+                timeout=300,
             )
 
             if resp.status_code == 200:
-                json_output = resp.json()
-                result_dict[index] = json_output
+                result_dict[index] = resp.json()
             else:
                 result_dict[index] = {
                     "success": False,
                     "error": f"HTTP {resp.status_code}: {resp.text}",
-                    "model": "Parakeet TDT-0.6B-v3"
+                    "model": "Parakeet TDT-0.6B-v3",
                 }
 
         finally:
-            # Clean up temp audio
             if temp_audio_path.exists():
                 temp_audio_path.unlink()
 
@@ -282,8 +281,9 @@ def test_parakeet_inference_only(audio_path, result_dict, index):
             "success": False,
             "error": str(e),
             "traceback": traceback.format_exc(),
-            "model": "Parakeet TDT-0.6B-v3"
+            "model": "Parakeet TDT-0.6B-v3",
         }
+
 
 def format_result(result):
     """Format result dictionary into readable text"""
@@ -292,26 +292,28 @@ def format_result(result):
 
     lines = [
         f"✅ **{result['model']}**",
-        f"",
-        f"**⏱️ Timing:**",
+        "",
+        "**⏱️ Timing:**",
         f"- Model load time (startup): {result.get('load_time', 0):.2f}s",
         f"- Pure inference time: **{result.get('inference_time', 0):.2f}s**",
-        f"",
-        f"**📊 Performance:**",
+        "",
+        "**📊 Performance:**",
         f"- Audio duration: {result['audio_duration']:.2f}s",
         f"- Real-time factor (RTF): {result['rtf']:.3f}x",
         f"- Speed: **{result['speed']:.1f}x** realtime",
-        f"",
+        "",
     ]
 
     if result.get('language'):
         lines.append(f"- Language: {result['language']} ({result['language_probability']:.1%})")
         lines.append("")
 
-    lines.append(f"**📝 Transcription:**")
-    lines.append(result['transcription'][:500] + ("..." if len(result['transcription']) > 500 else ""))
+    lines.append("**📝 Transcription:**")
+    text = result['transcription']
+    lines.append(text[:500] + ("..." if len(text) > 500 else ""))
 
     return "\n".join(lines)
+
 
 def compare_models_realtime(audio_file):
     """Compare models with real-time updates"""
@@ -323,68 +325,81 @@ def compare_models_realtime(audio_file):
         yield "❌ Whisper model not loaded. Please restart the application.", "", ""
         return
 
-    # Initial state
     yield "🔄 Starting comparison...", "⏳ Waiting...", "⏳ Waiting..."
 
-    # Run both models in parallel
     results = {}
 
     whisper_thread = threading.Thread(
         target=test_whisper_inference_only,
-        args=(audio_file, results, 'whisper')
+        args=(audio_file, results, 'whisper'),
     )
-
     parakeet_thread = threading.Thread(
         target=test_parakeet_inference_only,
-        args=(audio_file, results, 'parakeet')
+        args=(audio_file, results, 'parakeet'),
     )
 
     whisper_thread.start()
     parakeet_thread.start()
 
-    # Wait and update as results come in
     whisper_done = False
     parakeet_done = False
 
     while not (whisper_done and parakeet_done):
         time.sleep(0.5)
 
-        whisper_output = ""
-        parakeet_output = ""
-
         if 'whisper' in results and not whisper_done:
-            whisper_output = format_result(results['whisper'])
             whisper_done = True
-            yield "🔄 Whisper completed! Testing Parakeet...", whisper_output, "⏳ Processing..."
+            yield (
+                "🔄 Whisper completed! Testing Parakeet...",
+                format_result(results['whisper']),
+                "⏳ Processing...",
+            )
 
         if 'parakeet' in results and not parakeet_done:
-            parakeet_output = format_result(results['parakeet'])
             parakeet_done = True
             if whisper_done:
-                # Both done, show comparison
                 break
             else:
-                yield "🔄 Parakeet completed! Testing Whisper...", "⏳ Processing...", parakeet_output
+                yield (
+                    "🔄 Parakeet completed! Testing Whisper...",
+                    "⏳ Processing...",
+                    format_result(results['parakeet']),
+                )
 
-    # Both complete, generate comparison
     whisper_result = results.get('whisper', {})
     parakeet_result = results.get('parakeet', {})
 
     if whisper_result.get("success") and parakeet_result.get("success"):
         w_time = whisper_result.get('inference_time', 0)
         p_time = parakeet_result.get('inference_time', 0)
+        w_load = whisper_result.get('load_time', 0)
+        p_load = parakeet_result.get('load_time', 0)
+        w_speed = whisper_result['speed']
+        p_speed = parakeet_result['speed']
+        w_rtf = whisper_result['rtf']
+        p_rtf = parakeet_result['rtf']
+
+        load_winner = '✨ Whisper' if w_load < p_load else '✨ Parakeet'
+        infer_winner = '✨ Whisper' if w_time < p_time else '✨ Parakeet'
+        speed_winner = '✨ Whisper' if w_speed > p_speed else '✨ Parakeet'
+        rtf_winner = '✨ Whisper' if w_rtf < p_rtf else '✨ Parakeet'
+
+        if p_speed > w_speed:
+            speed_diff = f"Parakeet is {p_speed / w_speed:.2f}x faster"
+        else:
+            speed_diff = f"Whisper is {w_speed / p_speed:.2f}x faster"
 
         comparison = f"""
 ## 🎯 Performance Comparison (Pure Inference Time)
 
 | Metric | Whisper Large-v3 | Parakeet TDT-0.6B-v3 | Winner |
 |--------|------------------|----------------------|--------|
-| Load time (startup) | {whisper_result.get('load_time', 0):.2f}s | {parakeet_result.get('load_time', 0):.2f}s | {'✨ Whisper' if whisper_result.get('load_time', 0) < parakeet_result.get('load_time', 0) else '✨ Parakeet'} |
-| **Inference time** | **{w_time:.2f}s** | **{p_time:.2f}s** | {'✨ Whisper' if w_time < p_time else '✨ Parakeet'} |
-| Speed multiplier | **{whisper_result['speed']:.1f}x** | **{parakeet_result['speed']:.1f}x** | {'✨ Whisper' if whisper_result['speed'] > parakeet_result['speed'] else '✨ Parakeet'} |
-| Real-time factor | {whisper_result['rtf']:.3f}x | {parakeet_result['rtf']:.3f}x | {'✨ Whisper' if whisper_result['rtf'] < parakeet_result['rtf'] else '✨ Parakeet'} |
+| Load time (startup) | {w_load:.2f}s | {p_load:.2f}s | {load_winner} |
+| **Inference time** | **{w_time:.2f}s** | **{p_time:.2f}s** | {infer_winner} |
+| Speed multiplier | **{w_speed:.1f}x** | **{p_speed:.1f}x** | {speed_winner} |
+| Real-time factor | {w_rtf:.3f}x | {p_rtf:.3f}x | {rtf_winner} |
 
-**⚡ Speed difference:** {('Parakeet is ' + f"{parakeet_result['speed'] / whisper_result['speed']:.2f}x faster" if parakeet_result['speed'] > whisper_result['speed'] else 'Whisper is ' + f"{whisper_result['speed'] / parakeet_result['speed']:.2f}x faster")}
+**⚡ Speed difference:** {speed_diff}
 
 **📝 Note:** Model load times measured at startup and excluded from inference time.
         """
@@ -393,29 +408,25 @@ def compare_models_realtime(audio_file):
 
     yield comparison, format_result(whisper_result), format_result(parakeet_result)
 
-# Load Whisper model at startup
+
+# ── Startup ──────────────────────────────────────────────────────────────────
 load_whisper_model()
-
-# Start persistent Parakeet Docker container
 start_parakeet_container()
-
-# Register cleanup on exit
 atexit.register(stop_parakeet_container)
 
-# Create Gradio interface
+# ── Gradio UI ────────────────────────────────────────────────────────────────
 with gr.Blocks(title="ASR Model Comparison", theme=gr.themes.Soft()) as demo:
     gr.Markdown("""
     # 🎤 ASR Model Comparison: Whisper vs Parakeet
 
     Compare **Whisper Large-v3** vs **NVIDIA Parakeet TDT-0.6B-v3**
-
     """)
 
     with gr.Row():
         audio_input = gr.Audio(
             sources=["upload"],
             type="filepath",
-            label="Upload Audio File"
+            label="Upload Audio File",
         )
 
     run_button = gr.Button("🚀 Run Comparison", variant="primary", size="lg")
@@ -433,28 +444,27 @@ with gr.Blocks(title="ASR Model Comparison", theme=gr.themes.Soft()) as demo:
             gr.Markdown("### Parakeet TDT-0.6B-v3")
             parakeet_output = gr.Markdown()
 
-    # Connect button with real-time updates
     run_button.click(
         fn=compare_models_realtime,
         inputs=[audio_input],
-        outputs=[comparison_output, whisper_output, parakeet_output]
+        outputs=[comparison_output, whisper_output, parakeet_output],
     )
 
     gr.Markdown("""
     ---
     ### 📝 Notes
-
     - Both models use GPU acceleration (CUDA)
     - Stereo audio automatically converted to mono
     - Results show as soon as each model completes
     """)
 
+
 if __name__ == "__main__":
-    print("\n" + "="*80)
+    print("\n" + "=" * 80)
     print("✅ Ready! Starting Gradio interface...")
-    print("="*80)
+    print("=" * 80)
     demo.launch(
         server_name="0.0.0.0",
         server_port=7860,
-        share=True
+        share=True,
     )

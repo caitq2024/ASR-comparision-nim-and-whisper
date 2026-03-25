@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.pyo
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+parakeet-tdt-0.6b-v3/
+.env
+.hf_token
+.gradio/
+.claude/
+*.nemo
+temp_upload_*
