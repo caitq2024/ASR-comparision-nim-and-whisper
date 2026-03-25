@@ -11,11 +11,11 @@ Parakeet is part of NVIDIA's NIM series — a smaller, faster ASR model that sup
 - At least 8 GB GPU memory (16 GB+ recommended for running both models simultaneously)
 
 ### Recommended EC2 Instance
-- **Instance type:** `g6e.2xlarge` (1x L40S 48GB, 8 vCPU, 32 GB RAM)
+- **Instance type:** `g4dn.xlarge` (1x T4 16GB, 4 vCPU, 16 GB RAM) or `g4dn.2xlarge` (1x T4 16GB, 8 vCPU, 32 GB RAM)
 - **AMI:** Deep Learning OSS Nvidia Driver AMI GPU PyTorch 2.8 (Amazon Linux 2023)
   - us-west-2: `ami-0e845da4903c28375`
 - **Root volume:** 200 GB gp3 (Docker image ~15 GB + model ~2.4 GB)
-- Alternatives: `g5.xlarge` (A10G 24GB), `g4dn.xlarge` (T4 16GB — slower but cheaper)
+- Alternatives: `g5.xlarge` (A10G 24GB), `g6e.xlarge` (L40S 48GB — faster but pricier)
 
 ### Software
 - Python 3.9+ (pre-installed on the recommended AMI)
